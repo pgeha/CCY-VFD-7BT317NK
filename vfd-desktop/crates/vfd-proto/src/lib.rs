@@ -424,14 +424,14 @@ pub fn parse_antigravity_hook(v: &Value, event_override: Option<&str>) -> Option
         "SessionStart" => (
             "START".to_string(),
             "HI".to_string(),
-            10,
+            0,
             String::new(),
             "Session started".to_string(),
         ),
         "PreInvocation" => (
             "THINK".to_string(),
             "RN".to_string(),
-            60,
+            0,
             String::new(),
             if last_input.is_empty() {
                 "Thinking...".to_string()
@@ -449,7 +449,7 @@ pub fn parse_antigravity_hook(v: &Value, event_override: Option<&str>) -> Option
             (
                 "TOOL".to_string(),
                 code,
-                60,
+                0,
                 tname.clone(),
                 format!("Running {tname}"),
             )
@@ -465,7 +465,7 @@ pub fn parse_antigravity_hook(v: &Value, event_override: Option<&str>) -> Option
                 (
                     "ERR".to_string(),
                     "ER".to_string(),
-                    8,
+                    0,
                     tname.clone(),
                     format!("{tname} error"),
                 )
@@ -474,7 +474,7 @@ pub fn parse_antigravity_hook(v: &Value, event_override: Option<&str>) -> Option
                 (
                     "TOOL".to_string(),
                     code,
-                    45,
+                    0,
                     tname.clone(),
                     format!("Finished {tname}"),
                 )
@@ -483,7 +483,7 @@ pub fn parse_antigravity_hook(v: &Value, event_override: Option<&str>) -> Option
         "PostInvocation" => (
             "THINK".to_string(),
             "RN".to_string(),
-            45,
+            0,
             String::new(),
             "Processing step...".to_string(),
         ),
@@ -501,7 +501,7 @@ pub fn parse_antigravity_hook(v: &Value, event_override: Option<&str>) -> Option
                 (
                     "ERR".to_string(),
                     "ER".to_string(),
-                    10,
+                    0,
                     String::new(),
                     format!("Stopped: {reason}"),
                 )
@@ -509,7 +509,7 @@ pub fn parse_antigravity_hook(v: &Value, event_override: Option<&str>) -> Option
                 (
                     "THINK".to_string(),
                     "BG".to_string(),
-                    60,
+                    0,
                     String::new(),
                     "Background task running".to_string(),
                 )
@@ -566,21 +566,21 @@ pub fn parse_codex_hook(v: &Value, event_override: Option<&str>) -> Option<Harne
         .to_string();
 
     let (st, dt, ttl, summary) = match ev {
-        "SessionStart" => ("START", "HI", 10, "Codex session started".to_string()),
-        "UserPromptSubmit" | "PreInvocation" => ("THINK", "RN", 60, "Codex thinking...".to_string()),
+        "SessionStart" => ("START", "HI", 0, "Codex session started".to_string()),
+        "UserPromptSubmit" | "PreInvocation" => ("THINK", "RN", 0, "Codex thinking...".to_string()),
         "PreToolUse" | "PostToolUse" => {
             let err = v.get("error").and_then(Value::as_str).unwrap_or("");
             if !err.is_empty() {
-                ("ERR", "ER", 10, format!("Tool error: {tname}"))
+                ("ERR", "ER", 0, format!("Tool error: {tname}"))
             } else {
-                ("TOOL", map_tool_to_detail(&tname), 60, format!("Codex tool: {tname}"))
+                ("TOOL", map_tool_to_detail(&tname), 0, format!("Codex tool: {tname}"))
             }
         }
         "PermissionRequest" | "Notification" | "ApprovalRequest" => {
-            ("WAIT", "WT", 120, "Waiting for approval".to_string())
+            ("WAIT", "WT", 0, "Waiting for approval".to_string())
         }
         "agent-turn-complete" | "Stop" => ("DONE", "OK", 5, "Codex turn completed".to_string()),
-        _ => ("THINK", "RN", 45, format!("Codex: {ev}")),
+        _ => ("THINK", "RN", 0, format!("Codex: {ev}")),
     };
 
     Some(HarnessEvent {
@@ -624,19 +624,19 @@ pub fn parse_dsh_hook(v: &Value, event_override: Option<&str>, src_tag: &str) ->
 
     let ev_lower = ev.to_ascii_lowercase();
     let (st, dt, ttl, summary) = if ev_lower.contains("permission") || ev_lower.contains("approval") || ev_lower.contains("wait") || ev_lower.contains("ask") {
-        ("WAIT", "WT", 120, "Waiting for input".to_string())
+        ("WAIT", "WT", 0, "Waiting for input".to_string())
     } else if ev_lower.contains("error") || ev_lower.contains("fail") {
-        ("ERR", "ER", 10, "Error occurred".to_string())
+        ("ERR", "ER", 0, "Error occurred".to_string())
     } else if ev_lower.contains("stop") || ev_lower.contains("complete") || ev_lower.contains("done") {
         ("DONE", "OK", 5, "Completed".to_string())
     } else if ev_lower.contains("idle") || ev_lower.contains("end") {
         ("IDLE", "", 0, "Idle".to_string())
     } else if ev_lower.contains("start") {
-        ("START", "HI", 10, "Session started".to_string())
+        ("START", "HI", 0, "Session started".to_string())
     } else if ev_lower.contains("tool") || !tname.is_empty() {
-        ("TOOL", map_tool_to_detail(&tname), 60, format!("Tool: {tname}"))
+        ("TOOL", map_tool_to_detail(&tname), 0, format!("Tool: {tname}"))
     } else {
-        ("THINK", "RN", 60, format!("Event: {ev}"))
+        ("THINK", "RN", 0, format!("Event: {ev}"))
     };
 
     Some(HarnessEvent {

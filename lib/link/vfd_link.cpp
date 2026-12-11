@@ -31,6 +31,7 @@ struct DisplayOverride {
 
 struct AgentSlot {
     bool used;
+    bool no_expire;
     char src[4];
     char sid[17];
     u8 state;
@@ -56,6 +57,8 @@ static u32 g_last_rotate_ms = 0;
 static u8 g_rotate_idx = 0;
 static u32 g_last_blink_ms = 0;
 static bool g_blink_phase = false;
+static u32 g_last_rec_blink_ms = 0;
+static bool g_rec_blink_phase = true;
 
 static char g_serial_buf[384];
 static size_t g_serial_len = 0;
@@ -113,13 +116,8 @@ static const char* agent_state_name(u8 st) {
 
 static u32 default_ttl_for_state(u8 st) {
     switch (st) {
-        case AGENT_START: return 8;
-        case AGENT_THINK: return 60;
-        case AGENT_TOOL:  return 60;
-        case AGENT_DONE:  return 5;
-        case AGENT_ERR:   return 10;
-        case AGENT_WAIT:  return 120;
-        default:          return 0;
+        case AGENT_DONE:  return 5;   // 完成后保持 5 秒再自动恢复时钟
+        default:          return 0;   // 进行中/思考/工具/等待/异常永不超时切回时钟
     }
 }
 
@@ -192,10 +190,16 @@ static void upsert_agent(const char* src, const char* sid, u8 state, const char*
     if (ttl_sec == 0) {
         ttl_sec = default_ttl_for_state(state);
     }
-    if (ttl_sec > 300) {
-        ttl_sec = 300;
+    if (ttl_sec == 0) {
+        g_agents[idx].no_expire = true;
+        g_agents[idx].expire_ms = 0;
+    } else {
+        if (ttl_sec > 3600) {
+            ttl_sec = 3600;
+        }
+        g_agents[idx].no_expire = false;
+        g_agents[idx].expire_ms = now + ttl_sec * 1000UL;
     }
-    g_agents[idx].expire_ms = now + ttl_sec * 1000UL;
 }
 
 static void build_info_json(String& out) {
@@ -342,7 +346,8 @@ static void prune_expired(u32 now_ms) {
         g_override.active = false;
     }
     for (int i = 0; i < VFD_LINK_MAX_AGENTS; i++) {
-        if (g_agents[i].used && is_expired(now_ms, g_agents[i].expire_ms)) {
+        if (g_agents[i].used && !g_agents[i].no_expire &&
+            is_expired(now_ms, g_agents[i].expire_ms)) {
             g_agents[i].used = false;
         }
     }
@@ -360,9 +365,13 @@ static void render_text_if_changed(const char* text6, u8 colons) {
 }
 
 static void render_active_state(u32 now_ms) {
-    if (now_ms - g_last_blink_ms >= 300) {
+    if (now_ms - g_last_blink_ms >= 250) {
         g_last_blink_ms = now_ms;
         g_blink_phase = !g_blink_phase;
+    }
+    if (now_ms - g_last_rec_blink_ms >= 500) {
+        g_last_rec_blink_ms = now_ms;
+        g_rec_blink_phase = !g_rec_blink_phase;
     }
     if (now_ms - g_last_g6_ms >= 180) {
         g_last_g6_ms = now_ms;
@@ -441,21 +450,21 @@ static void render_active_state(u32 now_ms) {
 
     u32 icon = WiFi.isConnected() ? ICON_WIFI : 0;
     u8 colons = 0;
-    int8_t led = 0;
+    int8_t led = 0;  // 运行 AI 任务期间板载 LED15 始终保持熄灭
 
-    // 仅显示纯 6 位状态文案（不显示 Harness 名称）
+    // 仅显示纯 6 位状态文案（不显示 Harness 名称），指示器使用 REC 间隔闪烁
     switch (a.state) {
         case AGENT_WAIT:
             memcpy(buf, "WAIT! ", 6);
             if (g_blink_phase) {
                 icon |= ICON_REC | ICON_G1_ALL;
             }
-            led = 2;  // 闪烁提醒人工审批
             break;
         case AGENT_ERR:
             memcpy(buf, "ERROR!", 6);
-            icon |= ICON_REC;
-            led = 2;
+            if (g_rec_blink_phase) {
+                icon |= ICON_REC;
+            }
             break;
         case AGENT_TOOL:
             if (strncmp(a.dt, "SH", 2) == 0) {
@@ -473,18 +482,20 @@ static void render_active_state(u32 now_ms) {
             } else {
                 memcpy(buf, "WORK  ", 6);
             }
-            icon |= ICON_3D | G6_ANNO_FRAMES[g_g6_frame];
-            led = 1;
+            icon |= G6_ANNO_FRAMES[g_g6_frame];
+            if (g_rec_blink_phase) {
+                icon |= ICON_REC;
+            }
             break;
         case AGENT_START:
             memcpy(buf, "START ", 6);
-            icon |= ICON_3D | G6_ANNO_FRAMES[g_g6_frame];
-            led = 1;
+            icon |= G6_ANNO_FRAMES[g_g6_frame];
+            if (g_rec_blink_phase) {
+                icon |= ICON_REC;
+            }
             break;
         case AGENT_DONE:
             memcpy(buf, "DONE! ", 6);
-            icon |= ICON_3D;
-            led = 0;
             break;
         case AGENT_THINK:
         default:
@@ -493,8 +504,10 @@ static void render_active_state(u32 now_ms) {
             } else {
                 memcpy(buf, "THINK.", 6);
             }
-            icon |= ICON_3D | G6_ANNO_FRAMES[g_g6_frame];
-            led = 1;
+            icon |= G6_ANNO_FRAMES[g_g6_frame];
+            if (g_rec_blink_phase) {
+                icon |= ICON_REC;
+            }
             break;
     }
 

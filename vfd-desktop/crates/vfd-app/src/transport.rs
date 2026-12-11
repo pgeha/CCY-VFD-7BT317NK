@@ -1,5 +1,5 @@
 use crate::vfd_canvas::VfdPreviewState;
-use crate::vfd_font::{G6_ALL_MATRIX, G6_ANNO_FRAMES, ICON_3D, ICON_CLOCK, ICON_REC, ICON_WIFI};
+use crate::vfd_font::{G6_ALL_MATRIX, G6_ANNO_FRAMES, ICON_CLOCK, ICON_REC, ICON_WIFI};
 use serialport::SerialPort;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -22,7 +22,8 @@ pub enum TransportMode {
 pub struct LiveSession {
     pub event: HarnessEvent,
     pub updated_at: Instant,
-    pub expires_at: Instant,
+    /// None 表示持续保持直到完成(DONE)/空闲(IDLE)/手动恢复时钟
+    pub expires_at: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -31,6 +32,7 @@ pub struct DisplayOverrideLocal {
     pub colons: u8,
     pub icon_mask: u32,
     pub g6_mode: u8,
+    pub g6_mask: u8,
     pub led_on: bool,
     pub expires_at: Instant,
 }
@@ -51,6 +53,7 @@ pub struct HubState {
     pub last_error: Option<String>,
     pub g6_frame: usize,
     pub blink_phase: bool,
+    pub tick_count: u64,
     pub rotate_idx: usize,
 }
 
@@ -72,6 +75,7 @@ impl HubState {
             last_error: None,
             g6_frame: 0,
             blink_phase: false,
+            tick_count: 0,
             rotate_idx: 0,
         }
     }
@@ -91,39 +95,42 @@ impl HubState {
             return;
         }
         let ttl = if ev.ttl > 0 {
-            ev.ttl.min(300)
+            ev.ttl.min(3600)
+        } else if st == "DONE" {
+            5
         } else {
-            match st.as_str() {
-                "START" => 10,
-                "THINK" | "TOOL" => 60,
-                "DONE" => 5,
-                "ERR" => 10,
-                "WAIT" => 120,
-                _ => 30,
-            }
+            0
         };
         let now = Instant::now();
+        let expires_at = if ttl == 0 {
+            None
+        } else {
+            Some(now + Duration::from_secs(ttl as u64))
+        };
         self.sessions.insert(
             key,
             LiveSession {
                 event: ev,
                 updated_at: now,
-                expires_at: now + Duration::from_secs(ttl as u64),
+                expires_at,
             },
         );
     }
 
     pub fn prune_and_update_preview(&mut self) {
         let now = Instant::now();
-        self.sessions.retain(|_, s| s.expires_at > now);
+        self.sessions
+            .retain(|_, s| s.expires_at.map(|t| t > now).unwrap_or(true));
         if let Some(ov) = &self.local_override {
             if ov.expires_at <= now {
                 self.local_override = None;
             }
         }
 
+        self.tick_count = self.tick_count.wrapping_add(1);
         self.g6_frame = (self.g6_frame + 1) % G6_ANNO_FRAMES.len();
-        self.blink_phase = !self.blink_phase;
+        self.blink_phase = !self.blink_phase; // 250ms 快闪
+        let rec_blink_phase = (self.tick_count / 2) % 2 == 0; // 500ms 间隔闪烁
 
         let wifi_icon = if self.connected || self.transport_mode == TransportMode::WifiUdp {
             ICON_WIFI
@@ -139,6 +146,8 @@ impl HubState {
                 | wifi_icon
                 | if ov.g6_mode == 1 {
                     G6_ANNO_FRAMES[self.g6_frame]
+                } else if ov.g6_mode == 2 {
+                    (ov.g6_mask as u32) << 16
                 } else {
                     0
                 };
@@ -175,19 +184,19 @@ impl HubState {
 
             if let Some(s) = chosen {
                 let status_text = format_status_text_6(&s.event.st, &s.event.dt).to_string();
-                let (icon, led) = match s.event.st.as_str() {
-                    "WAIT" => (
+                let rec_on = if rec_blink_phase { ICON_REC } else { 0 };
+                let icon = match s.event.st.as_str() {
+                    "WAIT" => {
                         wifi_icon
                             | if self.blink_phase {
                                 ICON_REC | G6_ALL_MATRIX
                             } else {
                                 0
-                            },
-                        self.blink_phase,
-                    ),
-                    "ERR" => (wifi_icon | ICON_REC, self.blink_phase),
-                    "DONE" => (wifi_icon | ICON_3D, false),
-                    _ => (wifi_icon | ICON_3D | G6_ANNO_FRAMES[self.g6_frame], true),
+                            }
+                    }
+                    "ERR" => wifi_icon | rec_on,
+                    "DONE" => wifi_icon,
+                    _ => wifi_icon | rec_on | G6_ANNO_FRAMES[self.g6_frame],
                 };
                 self.preview.text = status_text;
                 self.preview.colons = if running.len() > 1
@@ -198,7 +207,7 @@ impl HubState {
                     0
                 };
                 self.preview.icon_mask = icon;
-                self.preview.led_on = led;
+                self.preview.led_on = false; // 运行 AI 任务时 LED15 保持熄灭
                 self.preview.mode_label = format!("STATUS · {}", s.event.st);
                 return;
             }
@@ -327,6 +336,27 @@ fn run_harness_udp_hub(addr: String, state: Arc<Mutex<HubState>>, tx: Sender<Wor
                     st.upsert_session(ev);
                 }
                 let _ = tx.send(WorkerCmd::SendCmd(fw_cmd));
+            } else if let Ok(vfd_cmd) = serde_json::from_slice::<VfdCommand>(&buf[..n]) {
+                // 允许本地联动客户端（如 DeejNG GPUI）复用 vfd-desktop 通道并同步 1:1 虚拟荧光管预览
+                if let Ok(mut st) = state.lock() {
+                    match &vfd_cmd {
+                        VfdCommand::Display { text, .. } => {
+                            st.push_log(format!("联动推送 (DeejNG): \"{}\"", text.trim()));
+                        }
+                        VfdCommand::Clear => {
+                            st.push_log("联动推送 (DeejNG): 恢复时钟");
+                        }
+                        VfdCommand::Brightness { val } => {
+                            st.push_log(format!("联动推送 (DeejNG): 亮度 {val}/7"));
+                        }
+                        VfdCommand::Ping => {
+                            // 仅用于客户端探测中枢在线，无需再转发给硬件
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                let _ = tx.send(WorkerCmd::SendCmd(vfd_cmd));
             }
         }
     }
@@ -476,9 +506,9 @@ fn run_hardware_worker(rx: Receiver<WorkerCmd>, state: Arc<Mutex<HubState>>) {
                                 colons,
                                 icons,
                                 g6,
+                                g6_mask,
                                 led,
                                 ttl,
-                                ..
                             } => {
                                 if *ttl == 0 {
                                     st.local_override = None;
@@ -488,6 +518,7 @@ fn run_hardware_worker(rx: Receiver<WorkerCmd>, state: Arc<Mutex<HubState>>) {
                                         colons: *colons,
                                         icon_mask: if *icons <= 0xFF { *icons << 8 } else { *icons },
                                         g6_mode: *g6,
+                                        g6_mask: *g6_mask,
                                         led_on: *led > 0,
                                         expires_at: Instant::now() + Duration::from_secs(*ttl as u64),
                                     });

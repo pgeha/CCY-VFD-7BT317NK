@@ -354,7 +354,10 @@ impl Render for VfdDesktopApp {
             );
         } else {
             for s in &sessions {
-                let rem_secs = s.expires_at.saturating_duration_since(now).as_secs();
+                let ttl_label = match s.expires_at {
+                    Some(exp) => format!("{}s 后回时钟", exp.saturating_duration_since(now).as_secs()),
+                    None => "进行中".to_string(),
+                };
                 let st_color = state_badge_color(&s.event.st);
                 let vfd_label = format_status_text_6(&s.event.st, &s.event.dt)
                     .trim()
@@ -413,7 +416,7 @@ impl Render for VfdDesktopApp {
                                     div()
                                         .text_xs()
                                         .text_color(rgb(0x6e7f90))
-                                        .child(format!("TTL {rem_secs}s")),
+                                        .child(ttl_label),
                                 ),
                         ),
                 );
@@ -858,7 +861,7 @@ impl Render for VfdDesktopApp {
                                                         this.simulate_status(
                                                             "THINK",
                                                             "RN",
-                                                            15,
+                                                            0,
                                                             "模型思考中...",
                                                         );
                                                     })),
@@ -871,7 +874,7 @@ impl Render for VfdDesktopApp {
                                                         this.simulate_status(
                                                             "TOOL",
                                                             "ED",
-                                                            15,
+                                                            0,
                                                             "正在编辑代码",
                                                         );
                                                     })),
@@ -884,7 +887,7 @@ impl Render for VfdDesktopApp {
                                                         this.simulate_status(
                                                             "TOOL",
                                                             "SH",
-                                                            15,
+                                                            0,
                                                             "正在执行终端命令",
                                                         );
                                                     })),
@@ -897,7 +900,7 @@ impl Render for VfdDesktopApp {
                                                         this.simulate_status(
                                                             "WAIT",
                                                             "WT",
-                                                            20,
+                                                            0,
                                                             "等待人工确认/审批",
                                                         );
                                                     })),
@@ -910,7 +913,7 @@ impl Render for VfdDesktopApp {
                                                         this.simulate_status(
                                                             "ERR",
                                                             "ER",
-                                                            10,
+                                                            0,
                                                             "工具执行异常",
                                                         );
                                                     })),
@@ -925,7 +928,7 @@ impl Render for VfdDesktopApp {
                                                         this.simulate_status(
                                                             "DONE",
                                                             "OK",
-                                                            4,
+                                                            5,
                                                             "任务已完成",
                                                         );
                                                     })),
