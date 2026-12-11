@@ -277,13 +277,11 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{hide_main_window, init_tray, remove_tray, show_main_window};
+pub use win::{hide_main_window, init_tray, remove_tray};
 
 #[cfg(not(windows))]
 pub fn init_tray(_main_hwnd: isize, _tx: Sender<WorkerCmd>) {}
 #[cfg(not(windows))]
 pub fn hide_main_window() {}
-#[cfg(not(windows))]
-pub fn show_main_window() {}
 #[cfg(not(windows))]
 pub fn remove_tray() {}
