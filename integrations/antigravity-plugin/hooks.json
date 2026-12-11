@@ -1,0 +1,45 @@
+{
+  "vfd-status-reporter": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bin\\vfd-emit.exe --source agy --hook",
+        "timeout": 3
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "bin\\vfd-emit.exe --source agy --hook",
+        "timeout": 3
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bin\\vfd-emit.exe --source agy --hook",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "bin\\vfd-emit.exe --source agy --hook",
+        "timeout": 3
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "bin\\vfd-emit.exe --source agy --hook",
+        "timeout": 3
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "vfd-status",
+  "displayName": "VFD Status Display",
+  "version": "0.1.0",
+  "description": "Streams real-time Antigravity agent status to a CCY-VFD-7BT317NK desktop fluorescent display via vfd-desktop or direct LAN UDP.",
+  "author": "pgeha"
+}
