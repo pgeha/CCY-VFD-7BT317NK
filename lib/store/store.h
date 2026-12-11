@@ -29,7 +29,11 @@
 
 typedef struct {
     u8 anno_open = 1;         // G1动画开关
+#ifdef BOARD_ESP07S_7DIG
+    u8 rgb_open = 0;          // 成品板为 GPIO15 单色 LED，默认关闭
+#else
     u8 rgb_open = 1;          // RGB灯效开关
+#endif
     u8 rgb_style = 2;         // RGB灯效样式 RGB_STYLE_2
     u8 rgb_brightness = 128;  // RGB亮度
 

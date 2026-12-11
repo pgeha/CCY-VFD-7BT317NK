@@ -24,6 +24,7 @@
 #ifndef __VFD_GUI_
 #define __VFD_GUI_
 
+#include <constant.h>
 #include "pt6315.h"
 
 #define u8 uint8_t
@@ -51,8 +52,16 @@
 // VFD位数
 #define VFD_DIG_LEN 6
 
-// 灯丝PWM引脚
+// 灯丝PWM引脚与参数（21kHz 与出厂实机固件一致，超过人耳听觉上限避免啸叫）
+#ifdef BOARD_ESP07S_7DIG
+#define PWM_PIN 2
+#define PWM_FREQ_HZ 21000
+#define PWM_DUTY_VAL 128
+#else
 #define PWM_PIN 13
+#define PWM_FREQ_HZ 20000
+#define PWM_DUTY_VAL 25
+#endif
 
 /**
  * 初始化
@@ -121,7 +130,7 @@ void vfd_gui_set_long_text(const char* string, u32 delay_ms, size_t loop_count);
 /**
  * 如果调用vfd_gui_set_long_text有存在循环播放未结束的调用此方法将会强制结束
  */
-void vfd_gui_cancel_long_text();
+void IRAM_ATTR vfd_gui_cancel_long_text();
 
 /**
  * 获取字库值，内部用

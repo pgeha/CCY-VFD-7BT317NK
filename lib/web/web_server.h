@@ -36,4 +36,8 @@ void web_loop();
 
 void wifi_erase();
 
+bool web_is_portal_active();
+
+void web_connect_wifi(const char* ssid, const char* pwd);
+
 #endif

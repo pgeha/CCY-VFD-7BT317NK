@@ -29,8 +29,51 @@
  * @Date: 2023-08-18 09:29:57
  * @LastEditTime: 2023-08-21 23:45:42
  */
+#include <constant.h>
 #include <rgb.h>
 
+#ifdef BOARD_ESP07S_7DIG
+// ESP-07S 成品板无 WS2812B RGB，GPIO15 为单色 LED（低电平点亮，高电平熄灭）
+static u8 led_style = RGB_STYLE_1;
+static u8 led_brightness = 255;
+
+void rgb_setup() {
+    pinMode(RGB_LED_PIN, OUTPUT);
+    digitalWrite(RGB_LED_PIN, HIGH);
+}
+
+void rgb_set_style(u8 style) {
+    led_style = style;
+}
+
+void rbg_frame_update() {
+    if (led_brightness == 0) {
+        digitalWrite(RGB_LED_PIN, HIGH);
+        return;
+    }
+    if (led_style == RGB_STYLE_3) {
+        static u32 last_toggle = 0;
+        static u8 state = 0;
+        u32 now = millis();
+        if (now - last_toggle >= 500) {
+            last_toggle = now;
+            state = !state;
+            digitalWrite(RGB_LED_PIN, state ? LOW : HIGH);
+        }
+    } else {
+        digitalWrite(RGB_LED_PIN, LOW);
+    }
+}
+
+void rgb_set_brightness(u8 brightness) {
+    led_brightness = brightness;
+}
+
+void rgb_clear() {
+    pinMode(RGB_LED_PIN, OUTPUT);
+    digitalWrite(RGB_LED_PIN, HIGH);
+}
+#else
 typedef struct rgb_led {
     u8 r;
     u8 g;
@@ -99,3 +142,4 @@ void rgb_clear() {
     FastLED.setBrightness(0);
     FastLED.clear(true);
 }
+#endif

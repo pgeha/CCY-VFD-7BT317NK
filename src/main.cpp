@@ -31,10 +31,14 @@
 #include <gui.h>
 #include <rgb.h>
 #include <service.h>
+#include <vfd_link.h>
 #include <web_server.h>
 
 void set_key_listener();
 IRAM_ATTR void handle_key_interrupt();
+#ifdef BOARD_ESP07S_7DIG
+void process_keys();
+#endif
 void getTimeInfo();
 void configModeCallback(WiFiManager* myWiFiManager);
 void configModeTimeoutError();
@@ -74,6 +78,12 @@ Ticker task_time_refresh;  // 时间刷新
 void setup() {
     Serial.begin(115200);
 
+#ifdef BOARD_ESP07S_7DIG
+    // 优先初始化交流灯丝 PWM(GPIO2) 与单色 LED(GPIO15 熄灭)
+    rgb_clear();
+    vfd_gui_init();
+    set_key_listener();
+#else
     set_key_listener();
 
     // 蜂鸣器初始化
@@ -82,6 +92,7 @@ void setup() {
     // 初始化VFD
     delay(500);
     vfd_gui_init();
+#endif
     vfd_gui_set_blk_level(light_level);
     vfd_gui_set_text("vfd-03");
     delay(500);
@@ -92,15 +103,38 @@ void setup() {
     // 读数据
     store_get_setting(&setting_obj);
 
+    // 注册上位机 / Harness 通信回调
+    VfdLinkCallbacks link_cb = {
+        [](u8 level) {
+            light_level = level & 0x07;
+            vfd_gui_set_blk_level(light_level);
+        },
+        []() -> u8 { return light_level; },
+        [](u8 on) { power_handle(on ? 1 : 0); },
+        []() -> u8 { return power; },
+        [](u8 page) {
+            style_page = page % style_max;
+            vfd_gui_cancel_long_text();
+        },
+        []() -> u8 { return style_page; },
+        []() { task_time_refresh_fun(); },
+    };
+    vfd_link_init(&link_cb);
+
     web_setup(configModeCallback, configModeTimeoutError);
-    ota_init();
 
-    vfd_gui_set_long_text("wifi connected", 210, 1);
-    vfd_gui_set_long_text(WiFi.localIP().toString().c_str(), 210, 1);
-    vfd_gui_set_text("load.");
+    Serial.printf("Keys init: KEY1(IO%d)=%d KEY2(IO%d)=%d\n",
+                  KEY1, digitalRead(KEY1), KEY2, digitalRead(KEY2));
 
-    timeClient.begin();
-    getTimeInfo();
+    if (WiFi.isConnected()) {
+        vfd_gui_set_long_text("wifi connected", 210, 1);
+        vfd_gui_set_long_text(WiFi.localIP().toString().c_str(), 210, 1);
+        vfd_gui_set_text("load.");
+        timeClient.begin();
+        getTimeInfo();
+    } else {
+        vfd_gui_set_text("ap-run");
+    }
 
     buzzer_play_di();
 }
@@ -109,6 +143,10 @@ void loop() {
     if (ota_runn) {
         return;
     }
+#ifdef BOARD_ESP07S_7DIG
+    process_keys();
+#endif
+    vfd_link_loop();
     getTimeInfo();
     if (power) {
         // 如果正在计时这个方法不能执行否则阻塞会导致计时不准
@@ -125,6 +163,13 @@ void loop() {
 }
 
 void set_key_listener() {
+#ifdef BOARD_ESP07S_7DIG
+    pinMode(KEY1, INPUT_PULLUP);
+    pinMode(KEY2, INPUT_PULLUP);
+    // 中断仅用于打断阻塞滚动文字，实际按键逻辑在 loop 中安全防抖处理
+    attachInterrupt(digitalPinToInterrupt(KEY1), handle_key_interrupt, FALLING);
+    attachInterrupt(digitalPinToInterrupt(KEY2), handle_key_interrupt, FALLING);
+#else
     pinMode(KEY1, INPUT);
     pinMode(KEY2, INPUT);
     pinMode(KEY3, INPUT);
@@ -132,6 +177,7 @@ void set_key_listener() {
     attachInterrupt(digitalPinToInterrupt(KEY1), handle_key_interrupt, CHANGE);
     attachInterrupt(digitalPinToInterrupt(KEY2), handle_key_interrupt, CHANGE);
     attachInterrupt(digitalPinToInterrupt(KEY3), handle_key_interrupt, CHANGE);
+#endif
 }
 
 void configModeTimeoutError() {
@@ -148,6 +194,14 @@ void configModeCallback(WiFiManager* myWiFiManager) {
 }
 
 void getTimeInfo() {
+    static bool ntp_started = false;
+    if (!WiFi.isConnected()) {
+        return;
+    }
+    if (!ntp_started) {
+        timeClient.begin();
+        ntp_started = true;
+    }
     timeClient.update();
     now = timeClient.getEpochTime();
     localtime_r(&now, &timeinfo);
@@ -157,6 +211,88 @@ void getTimeInfo() {
 //// 外部按键中断处理
 //////////////////////////////////////////////////////////////////////////////////
 
+#ifdef BOARD_ESP07S_7DIG
+IRAM_ATTR void handle_key_interrupt() {
+    vfd_gui_cancel_long_text();
+}
+
+void process_keys() {
+    static bool key1_pressed = false;
+    static u32 key1_press_ms = 0;
+    static bool key1_long_handled = false;
+    static u32 last_key2_ms = 0;
+    static bool combo_handled = false;
+
+    bool k1 = (digitalRead(KEY1) == LOW);
+    bool k2 = (digitalRead(KEY2) == LOW);
+    u32 now_ms = millis();
+
+    // 任意按键在关机态唤醒，或在倒计时态取消计时
+    if (k1 || k2) {
+        if (!power) {
+            power_handle(1);
+            delay(250);
+            return;
+        }
+        if (countdounw) {
+            countdounw = 0;
+            logic_handler_countdown_stop();
+            delay(250);
+            return;
+        }
+    }
+
+    // 双键同时按下：开关 Wi-Fi
+    if (k1 && k2) {
+        if (!combo_handled) {
+            combo_handled = true;
+            key1_pressed = false;
+            if (WiFi.isConnected()) {
+                web_stop();
+            } else {
+                ESP.restart();
+            }
+        }
+        return;
+    } else if (!k1 && !k2) {
+        combo_handled = false;
+    }
+
+    // KEY1 (GPIO5): 短按切页，长按 >= 5 秒重置 Wi-Fi（防误触）
+    if (k1 && !combo_handled) {
+        if (!key1_pressed) {
+            key1_pressed = true;
+            key1_press_ms = now_ms;
+            key1_long_handled = false;
+        } else if (!key1_long_handled && (now_ms - key1_press_ms >= 5000)) {
+            key1_long_handled = true;
+            Serial.println("长按 KEY1 (5s) 触发重置 WiFi");
+            wifi_erase();
+            ESP.restart();
+        }
+    } else if (key1_pressed) {
+        u32 held_ms = now_ms - key1_press_ms;
+        key1_pressed = false;
+        if (!key1_long_handled && held_ms >= 50) {
+            Serial.println("KEY1 FN");
+            if (vfd_link_is_active()) {
+                vfd_link_clear_all();
+            } else {
+                style_page = (style_page + 1) % style_max;
+            }
+            vfd_gui_cancel_long_text();
+        }
+    }
+
+    // KEY2 (GPIO4): 短按循环切换亮度 0~7
+    if (k2 && !combo_handled && (now_ms - last_key2_ms >= 250)) {
+        last_key2_ms = now_ms;
+        light_level = (light_level + 1) % 8;
+        Serial.printf("KEY2 Light: %u\n", light_level);
+        vfd_gui_set_blk_level(light_level);
+    }
+}
+#else
 IRAM_ATTR void handle_key_interrupt() {
     u32 filter_sec = (micros() - key_filter_sec) / 1000;
     if (filter_sec < 500) {
@@ -227,6 +363,7 @@ IRAM_ATTR void handle_key_interrupt() {
     }
     key_filter_sec = micros();
 }
+#endif
 
 //////////////////////////////////////////////////////////////////////////////////
 //// Task 异步任务
@@ -236,16 +373,31 @@ IRAM_ATTR void handle_key_interrupt() {
  * 执行器-> G1动画执行器
  */
 void task_anno_fun() {
+    if (vfd_link_is_active()) {
+        return;
+    }
     vfd_gui_anno_for_g1(0);
 }
 
 void task_led_fun() {
+    if (vfd_link_is_active()) {
+        return;
+    }
     rgb_set_style(setting_obj.rgb_style);
     rgb_set_brightness(setting_obj.rgb_brightness);
     rbg_frame_update();
 }
 
 void task_time_refresh_fun() {
+    if (vfd_link_is_active()) {
+        return;
+    }
+    if (web_is_portal_active()) {
+        vfd_gui_set_text("ap-run");
+        vfd_gui_set_icon(mh_state ? ICON_WIFI : ICON_NONE, 0);
+        mh_state = !mh_state;
+        return;
+    }
     if (style_page == STYLE_DEFAULT) {
         String timeStr = timeClient.getFormattedTime();
         timeStr.replace(":", "");
@@ -295,6 +447,9 @@ void set_tick() {
 //////////////////////////////////////////////////////////////////////////////////
 
 void vfd_synchronous() {
+    if (vfd_link_is_active()) {
+        return;
+    }
     if (style_page == STYLE_CUSTOM_1) {
         static char long_text[50];
         if (strlen(setting_obj.custom_long_text) != 0 &&

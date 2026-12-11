@@ -16,64 +16,112 @@
  ***********************************************************************************************/
 
 #include <ArduinoJson.h>
+#include <vfd_link.h>
 #include <web_index_html.h>
 #include <web_server.h>
 
 ESP8266WebServer server(80);
 WiFiManager wifiManager;
+static bool g_portal_active = false;
+static bool g_services_started = false;
 
 void handle_index();
 void handle_404();
 void http_reqeust_save_setteing();
 void http_reqeust_get_setteing();
 
+static void start_http_and_link_services() {
+    if (g_services_started) {
+        return;
+    }
+    server.begin();
+    server.on("/", handle_index);
+    server.on("/save-setting", http_reqeust_save_setteing);
+    server.on("/get-setting", http_reqeust_get_setteing);
+    vfd_link_register_http(&server);
+    server.onNotFound(handle_404);
+
+    ota_set(&server);
+    ota_init();
+    vfd_link_start_net();
+    g_services_started = true;
+}
+
 void web_setup(ConfigModeCallback modeCallback,
                ConfigTimeOutCallback timeoutCallback) {
+    (void)timeoutCallback;
     printf("WIFI SSID:%s\n", wifiManager.getWiFiSSID().c_str());
-    printf("WIFI PWD:%s\n", wifiManager.getWiFiPass().c_str());
 
     if (WiFi.isConnected()) {
+        g_portal_active = false;
+        start_http_and_link_services();
         return;
     }
 
     wifiManager.setAPCallback(modeCallback);
     wifiManager.setCountry("CN");
     wifiManager.setBreakAfterConfig(true);
-    wifiManager.setTimeout(60);
-    // wifiManager.setDebugOutput(false);
+    wifiManager.setConfigPortalBlocking(false);
+    wifiManager.setConnectTimeout(15);
     String ssid = "VFD-" + String(ESP.getChipId());
-    if (!wifiManager.autoConnect(ssid.c_str(), NULL)) {
-        Serial.println("Failed to connect and hit timeout.");
-        while (1) {
-            timeoutCallback();
-        }
+    if (wifiManager.autoConnect(ssid.c_str(), NULL)) {
+        g_portal_active = false;
+        Serial.println("Connected to WiFi!");
+        Serial.print("IP address: ");
+        Serial.println(WiFi.localIP());
+        start_http_and_link_services();
+    } else {
+        // 非阻塞进入 AP 配网模式，立即返回让 loop() 正常运行（按键与 USB 串口始终可用）
+        g_portal_active = true;
+        Serial.println("Non-blocking AP config portal active (keys & USB serial remain responsive).");
     }
-
-    // 配网成功，打印连接信息
-    Serial.println("Connected to WiFi!");
-    Serial.print("IP address: ");
-    Serial.println(WiFi.localIP());
-
-    server.begin();
-    server.on("/", handle_index);
-    server.on("/save-setting", http_reqeust_save_setteing);
-    server.on("/get-setting", http_reqeust_get_setteing);
-    server.onNotFound(handle_404);
-
-    ota_set(&server);
 }
 
 void web_stop() {
-    ota_close();
-    server.close();
+    vfd_link_stop_net();
+    if (g_services_started) {
+        ota_close();
+        server.close();
+        g_services_started = false;
+    }
+    g_portal_active = false;
     wifiManager.disconnect();
 }
 
 void web_loop() {
+    if (g_portal_active) {
+        if (wifiManager.process()) {
+            g_portal_active = false;
+            Serial.println("WiFi configured via AP portal!");
+            Serial.print("IP address: ");
+            Serial.println(WiFi.localIP());
+            start_http_and_link_services();
+        }
+        return;
+    }
     if (WiFi.isConnected()) {
+        if (!g_services_started) {
+            start_http_and_link_services();
+        }
         ota_loop();
         server.handleClient();
     }
+}
+
+bool web_is_portal_active() {
+    return g_portal_active && !WiFi.isConnected();
+}
+
+void web_connect_wifi(const char* ssid, const char* pwd) {
+    if (!ssid || ssid[0] == '\0') return;
+    if (g_portal_active) {
+        wifiManager.stopConfigPortal();
+        g_portal_active = false;
+    }
+    WiFi.persistent(true);
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid, pwd ? pwd : "");
+    Serial.printf("Connecting to WiFi SSID: %s\n", ssid);
 }
 
 void wifi_erase() {

@@ -27,6 +27,9 @@ void ptInitGPIO(void) {
     pinMode(CLK_PIN, OUTPUT);
     pinMode(DIN_PIN, OUTPUT);
     pinMode(STB_PIN, OUTPUT);
+    STB_1;
+    CLK_1;
+    DIN_1;
 #endif
 }
 

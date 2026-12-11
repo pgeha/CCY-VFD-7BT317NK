@@ -30,25 +30,20 @@ u8 mh1, mh2;  // 冒号1、2
 // 记录当前设置单独ICON的值
 u32 current_icon_flag = 0;
 u32 save_icon = 0;
-static u8 long_cancel_flag = 0;
+static volatile u8 long_cancel_flag = 0;
 
 void vfd_gui_init() {
     // 初始化GPIO
     ptInitGPIO();
     pinMode(PWM_PIN, OUTPUT);
-    // 设置PWM的频率单位hz
-
-    // ------------------------------------
-    // V2V3版本用的频率
-    analogWriteFreq(20000);
-    analogWrite(PWM_PIN, 25);
-    // ------------------------------------
-    // V1的频率
-    //  analogWriteFreq(20000);
-    //  analogWrite(PWM_PIN, 15);
-    // ------------------------------------
-    // VFD Setting
-    setDisplayMode(3);  // command1
+    // 设置PWM的频率(Hz)与8位占空比范围(0~255)
+    analogWriteRange(255);
+    analogWriteFreq(PWM_FREQ_HZ);
+    analogWrite(PWM_PIN, PWM_DUTY_VAL);
+    delay(10);
+    // VFD Setting: 7DIG 21SEG
+    setModeWirteDisplayMode(0);  // command2
+    setDisplayMode(3);           // command1
     vfd_gui_clear();
 }
 
@@ -61,22 +56,28 @@ void vfd_gui_stop() {
 }
 
 void vfd_gui_clear() {
-    setModeWirteDisplayMode(0);  // command2
-    u8 clearBuf[24];
+    u8 clearBuf[21];
     memset(clearBuf, 0x00, sizeof(clearBuf));
     setModeWirteDisplayMode(0);               // command2
-    sendDigAndData(0, clearBuf, 24);          // command3
+    sendDigAndData(0, clearBuf, 21);          // command3
     ptSetDisplayLight(lightOff, lightLevel);  // command4
 }
 
 void vfd_gui_set_one_text(size_t index, char oneChar) {
+    if (index < 1 || index > VFD_DIG_LEN) {
+        return;
+    }
     setModeWirteDisplayMode(0);  // command2
     u32 buf = gui_get_font(oneChar);
     uint8_t arr[3];
     arr[0] = (buf >> 16) & 0xFF;
     arr[1] = (buf >> 8) & 0xFF;
     arr[2] = buf & 0xFF;
+#ifdef BOARD_ESP07S_7DIG
+    sendDigAndData((index - 1) * 3, arr, 3);  // GR1~GR6 -> 0x00..0x0F
+#else
     sendDigAndData(index * 3, arr, 3);        // command3
+#endif
     ptSetDisplayLight(lightOff, lightLevel);  // command4
 }
 
@@ -90,7 +91,11 @@ void vfd_gui_set_icon(u32 buf, u8 is_save_state) {
     arr[1] = (buf >> 8) & 0xFF;
     arr[2] = buf & 0xFF;
     setModeWirteDisplayMode(0);               // command2
+#ifdef BOARD_ESP07S_7DIG
+    sendDigAndData(18, arr, 3);               // GR7 (0xD2) = G6 图标与左侧点阵
+#else
     sendDigAndData(0, arr, 3);                // command3
+#endif
     ptSetDisplayLight(lightOff, lightLevel);  // command4
     if (is_save_state) {
         save_icon = buf;
@@ -104,7 +109,10 @@ u32 vfd_gui_get_save_icon(void) {
 
 u8 vfd_gui_set_text(const char* string) {
     size_t str_len = strlen(string);
-    static u8 data[24];
+    if (str_len > VFD_DIG_LEN) {
+        str_len = VFD_DIG_LEN;
+    }
+    static u8 data[18];
     memset(data, 0, sizeof(data));
     size_t index = 0;
     for (size_t i = 0; i < str_len; i++) {
@@ -127,20 +135,26 @@ u8 vfd_gui_set_text(const char* string) {
         mh2 = 0;
     }
     setModeWirteDisplayMode(0);               // command2
-    sendDigAndData(3, data, 24);              // command3
+#ifdef BOARD_ESP07S_7DIG
+    sendDigAndData(0, data, 18);              // GR1~GR6 (0x00..0x11), 不覆盖 GR7(0x12..0x14)
+#else
+    sendDigAndData(3, data, 18);              // command3
+#endif
     ptSetDisplayLight(lightOff, lightLevel);  // command4
     return 1;
 }
 
 void vfd_gui_set_bck(u8 onOff) {
     lightOff = onOff;
+    ptSetDisplayLight(lightOff, lightLevel);
 }
 
 /**
- * 设置亮度等级 1~7
+ * 设置亮度等级 0~7
  */
 void vfd_gui_set_blk_level(size_t level) {
-    lightLevel = level;
+    lightLevel = level & 0x07;
+    ptSetDisplayLight(lightOff, lightLevel);
 }
 
 static void vfd_set_maohao(u8 address, u8 buf) {
@@ -151,11 +165,19 @@ static void vfd_set_maohao(u8 address, u8 buf) {
 
 void vfd_gui_set_maohao1(u8 open) {
     u8 command = open ? mh1 | 0x10 : mh1;
+#ifdef BOARD_ESP07S_7DIG
+    vfd_set_maohao(0x05, command);
+#else
     vfd_set_maohao(0x08, command);
+#endif
 }
 void vfd_gui_set_maohao2(u8 open) {
     u8 command = open ? mh2 | 0x10 : mh2;
+#ifdef BOARD_ESP07S_7DIG
+    vfd_set_maohao(0x0B, command);
+#else
     vfd_set_maohao(0x0E, command);
+#endif
 }
 
 /**
@@ -300,6 +322,6 @@ void vfd_gui_anno_for_g1(u8 isAuto) {
     }
 }
 
-void vfd_gui_cancel_long_text() {
+void IRAM_ATTR vfd_gui_cancel_long_text() {
     long_cancel_flag = 1;
 }

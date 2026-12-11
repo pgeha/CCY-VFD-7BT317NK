@@ -22,7 +22,19 @@
  * @LastEditTime: 2023-08-18 10:46:57
  */
 #include <buzzer.h>
+#include <constant.h>
 
+#ifdef BOARD_ESP07S_7DIG
+// ESP-07S 成品板无蜂鸣器，GPIO2 专用于 VFD 交流灯丝 MX-PWM，禁止操作
+void buzzer_setup(FunctionIntRoutine intRoutine) {
+    (void)intRoutine;
+}
+void buzzer_out() {}
+void buzzer_in() {}
+void buzzer_play_di(u8 time) {
+    (void)time;
+}
+#else
 FunctionIntRoutine save_routine;
 
 void buzzer_setup(FunctionIntRoutine intRoutine) {
@@ -46,3 +58,4 @@ void buzzer_play_di(u8 time) {
     noTone(BUZZER_PIN);
     buzzer_in();
 }
+#endif
