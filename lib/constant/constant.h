@@ -28,9 +28,8 @@
 // 是否开启debug模式打印日志,不需要请注释掉
 // #define DEBUG
 
-// 默认适配原版开源硬件（CCY V3: ESP-12S, GPIO13 20kHz 灯丝, GR1 图标 + GR2~GR7 字符, 三按键, WS2812B RGB, GPIO2 蜂鸣器）
-// 如需适配 ESP-07S 7 位成品板（GPIO2 21kHz 交流灯丝, GR1~GR6 字符 + GR7 图标, 双按键, GPIO15 单色 LED），请取消下方注释或切换至 board/esp07s-7dig 分支：
-// #define BOARD_ESP07S_7DIG
+// 当前分支为 ESP-07S 7 位成品板专用分支（GPIO2 21kHz 交流灯丝, GR1~GR6 字符 + GR7 图标, 双按键, GPIO15 单色 LED）
+#define BOARD_ESP07S_7DIG
 
 // 按键PIN脚
 #ifdef BOARD_ESP07S_7DIG
