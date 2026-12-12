@@ -326,8 +326,8 @@ impl Render for VfdDesktopApp {
         };
 
         let mut brightness_row = div().flex().flex_row().gap(px(6.0)).items_center();
-        for lv in 0u8..=7u8 {
-            let active = preview.brightness == lv;
+        for lv in 1u8..=7u8 {
+            let active = preview.brightness.clamp(1, 7) == lv;
             let mut btn = Button::new(("br", lv as usize))
                 .small()
                 .label(format!("{lv}"))
@@ -642,7 +642,7 @@ impl Render for VfdDesktopApp {
                                                 div()
                                                     .text_xs()
                                                     .text_color(rgb(0x9fb0c0))
-                                                    .child("亮度 (0~7)"),
+                                                    .child("亮度 (1~7 感知均匀)"),
                                             )
                                             .child(brightness_row),
                                     )

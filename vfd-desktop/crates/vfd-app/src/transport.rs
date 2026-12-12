@@ -492,7 +492,7 @@ fn run_hardware_worker(rx: Receiver<WorkerCmd>, state: Arc<Mutex<HubState>>) {
                     if let Ok(mut st) = state.lock() {
                         match &vfd_cmd {
                             VfdCommand::Brightness { val } => {
-                                st.preview.brightness = *val;
+                                st.preview.brightness = (*val).clamp(1, 7);
                             }
                             VfdCommand::Power { val } => {
                                 st.preview.power = *val != 0;
@@ -647,7 +647,7 @@ fn send_command_now(
                 st.last_error = None;
                 if expect_info {
                     if let Ok(info) = serde_json::from_str::<DeviceInfo>(&reply_json) {
-                        st.preview.brightness = info.brightness;
+                        st.preview.brightness = info.brightness.clamp(1, 7);
                         st.preview.power = info.power;
                         st.push_log(format!(
                             "设备在线: {} · RSSI {} dBm · Heap {}B",

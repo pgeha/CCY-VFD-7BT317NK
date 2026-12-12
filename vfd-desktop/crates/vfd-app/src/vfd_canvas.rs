@@ -33,9 +33,10 @@ fn vfd_glow_color(brightness: u8, power: bool) -> Hsla {
     if !power {
         return hsla(174.0 / 360.0, 0.30, 0.12, 0.35);
     }
-    let level = (brightness.min(7) as f32 + 1.0) / 8.0; // 0.125 .. 1.0
-    let lightness = 0.34 + 0.30 * level;
-    let alpha = 0.45 + 0.55 * level;
+    // 1..=7 档对应固件 CIE L* 感知均匀曲线，预览明度做等距映射
+    let t = (brightness.clamp(1, 7) - 1) as f32 / 6.0; // 0.0 .. 1.0
+    let lightness = 0.24 + 0.42 * t;
+    let alpha = 0.42 + 0.58 * t;
     hsla(172.0 / 360.0, 0.95, lightness, alpha)
 }
 
@@ -228,7 +229,7 @@ pub fn render_vfd_tube(state: &VfdPreviewState) -> impl IntoElement {
                         .gap(px(12.0))
                         .child(format!(
                             "亮度 {}/7 · {}",
-                            state.brightness,
+                            state.brightness.clamp(1, 7),
                             if state.power { "ON" } else { "OFF" }
                         ))
                         .child(
