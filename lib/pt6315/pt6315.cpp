@@ -33,6 +33,10 @@ void ptInitGPIO(void) {
 #endif
 }
 
+// PT6315 串行时序余量：手册要求 PW_CLK >= 400ns, t_setup/t_hold >= 100ns, PW_STB >= 1us
+// 2us 延时留有 2~20 倍余量，同时将单字节命令耗时从 ~280us 降至 ~56us，支持高频无闪烁亮度抖动
+#define PT_BIT_DELAY_US 2
+
 void writeData(uint8_t data, int delayState = 1) {
     // CLK 上升沿将会读取串行数据，DIN 为低位开始LSB
     // CLK PWCLK (Clock Pulse Width) ≥ 400 ns
@@ -40,20 +44,20 @@ void writeData(uint8_t data, int delayState = 1) {
     // > 200ns
     CLK_0;
     for (int i = 0; i < 8; i++) {
-        delay_us(10);
+        delay_us(PT_BIT_DELAY_US);
         if (data & 0x01) {
             DIN_1;
         } else {
             DIN_0;
         }
-        delay_us(10);
+        delay_us(PT_BIT_DELAY_US);
         CLK_1;
-        delay_us(10);
+        delay_us(PT_BIT_DELAY_US);
         CLK_0;
         data >>= 1;
     }
     if (delayState) {
-        delay_us(10);
+        delay_us(PT_BIT_DELAY_US);
     }
 }
 
@@ -67,11 +71,11 @@ void setModeWirteDisplayMode(uint8_t addressMode) {
         command |= 0x4;
     }
     STB_1;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_0;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     writeData(command);
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_1;
 }
 
@@ -89,11 +93,11 @@ void setModeWirteDisplayMode(uint8_t addressMode) {
  */
 void setDisplayMode(uint8_t digit) {
     STB_1;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_0;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     writeData(digit);
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_1;
 }
 
@@ -111,31 +115,31 @@ void setDisplayMode(uint8_t digit) {
  * 111：脉冲宽度= 14/16 0x7
  */
 void ptSetDisplayLight(uint8_t onOff, uint8_t brightnessVal) {
-    uint8_t command = 0x80 | brightnessVal;
+    uint8_t command = 0x80 | (brightnessVal & 0x07);
     if (onOff) {
         command |= 0x8;
     }
     STB_1;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_0;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     // 0x8f
     writeData(command);
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_1;
 }
 
 void sendDigAndData(uint8_t dig, const uint8_t* data, size_t len) {
     STB_1;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_0;
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     writeData(0xc0 | dig);
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     // 写入数据
     for (size_t i = 0; i < len; i++) {
         writeData(data[i], 0);
     }
-    delay_us(10);
+    delay_us(PT_BIT_DELAY_US);
     STB_1;
 }

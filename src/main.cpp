@@ -106,7 +106,9 @@ void setup() {
     // 注册上位机 / Harness 通信回调
     VfdLinkCallbacks link_cb = {
         [](u8 level) {
-            light_level = level & 0x07;
+            if (level < 1) level = 1;
+            if (level > 7) level = 7;
+            light_level = level;
             vfd_gui_set_blk_level(light_level);
         },
         []() -> u8 { return light_level; },
@@ -143,6 +145,7 @@ void loop() {
     if (ota_runn) {
         return;
     }
+    vfd_gui_brightness_tick();
 #ifdef BOARD_ESP07S_7DIG
     process_keys();
 #endif
@@ -284,11 +287,11 @@ void process_keys() {
         }
     }
 
-    // KEY2 (GPIO4): 短按循环切换亮度 0~7
+    // KEY2 (GPIO4): 短按循环切换 7 档感知均匀亮度 (1~7)
     if (k2 && !combo_handled && (now_ms - last_key2_ms >= 250)) {
         last_key2_ms = now_ms;
-        light_level = (light_level + 1) % 8;
-        Serial.printf("KEY2 Light: %u\n", light_level);
+        light_level = (light_level % 7) + 1;
+        Serial.printf("KEY2 Light: %u/7\n", light_level);
         vfd_gui_set_blk_level(light_level);
     }
 }
@@ -325,20 +328,16 @@ IRAM_ATTR void handle_key_interrupt() {
         key_last_pin = KEY1;
         k1_last_time = 0;
         Serial.println("Light-");
-        if (light_level == 2) {
-            light_level = 1;
-        } else if (light_level == 7) {
-            light_level = 2;
+        if (light_level > 1) {
+            light_level--;
         }
         vfd_gui_set_blk_level(light_level);
     } else if (!digitalRead(KEY2)) {
         key_last_pin = KEY2;
         k1_last_time = 0;
         Serial.println("Light+");
-        if (light_level == 2) {
-            light_level = 7;
-        } else if (light_level == 1) {
-            light_level = 2;
+        if (light_level < 7) {
+            light_level++;
         }
         vfd_gui_set_blk_level(light_level);
     } else if (!digitalRead(KEY3)) {

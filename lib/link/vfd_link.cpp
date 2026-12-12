@@ -255,6 +255,7 @@ static bool handle_json_command(const char* payload, String& reply) {
 
     if (strcmp(cmd, "brightness") == 0) {
         u8 val = doc["val"] | 7;
+        if (val < 1) val = 1;
         if (val > 7) val = 7;
         if (g_cb.set_brightness) {
             g_cb.set_brightness(val);

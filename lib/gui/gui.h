@@ -106,9 +106,14 @@ u32 vfd_gui_get_save_icon(void);
 void vfd_gui_set_bck(u8 onOff);
 
 /**
- * 设置亮度等级 1~7
+ * 设置感知均匀亮度等级 1~7（兼容传入 0 时自动夹紧到 1）
  */
 void vfd_gui_set_blk_level(size_t level);
+
+/**
+ * 高频亮度抖动刷新（在 loop 中调用；仅在需要帧间交替的中间档位生效，纯硬件档零开销）
+ */
+void vfd_gui_brightness_tick();
 
 /**
  * 第一位冒号，参数bool类型

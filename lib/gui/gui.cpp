@@ -23,14 +23,135 @@
 #include "gui.h"
 
 u8 lightOff = 1;    // 背光开关
-u8 lightLevel = 2;  // 亮度级别
+u8 lightLevel = 7;  // 感知均匀亮度级别 (1~7)
+
+// ============================================================================
+// 7 档感知均匀亮度曲线（基于 CIE L* / 对数人眼感知模型）
+//
+// PT6315 原生 Command 4 的 8 个硬件脉宽严重非均匀：
+//   HW 0=1/16, 1=2/16, 2=4/16, [断崖跳变] 3=10/16, 4=11/16, 5=12/16, 6=13/16, 7=14/16
+// 本表结合 5 个原生硬件档 + 2 个 50/50 高频帧间抖动档（~116 Hz，超过人眼临界闪光融合频率），
+// 使 1~7 档的 CIE L* 感知亮度近似等步进增长（ΔL* ≈ 10~15 / 档，物理亮度约 1.4x~2.0x / 档）：
+//   Lv 1:  0.5/16 ( 3.1%, L*= 22.2)  OFF <-> HW0(1/16)  1:1 抖动（极暗夜灯）
+//   Lv 2:  1.0/16 ( 6.3%, L*= 32.1)  原生 HW0 (1/16)
+//   Lv 3:  2.0/16 (12.5%, L*= 44.6)  原生 HW1 (2/16)
+//   Lv 4:  4.0/16 (25.0%, L*= 60.4)  原生 HW2 (4/16)
+//   Lv 5:  7.0/16 (43.8%, L*= 76.1)  HW2(4/16) <-> HW3(10/16) 1:1 抖动（填补硬件断崖）
+//   Lv 6: 10.0/16 (62.5%, L*= 87.7)  原生 HW3 (10/16)
+//   Lv 7: 14.0/16 (87.5%, L*=100.0)  原生 HW7 (14/16)
+// ============================================================================
+struct VfdBrightnessSpec {
+    u8 on_lo;   // 低态开关 (0=OFF, 1=ON)
+    u8 hw_lo;   // 低态 PT6315 硬件档 (0~7)
+    u8 on_hi;   // 高态开关
+    u8 hw_hi;   // 高态 PT6315 硬件档 (0~7)
+    u8 num;     // 抖动占空分子 (0 表示纯硬件档，无需抖动)
+    u8 den;     // 抖动占空分母
+};
+
+static const VfdBrightnessSpec BRIGHTNESS_CURVE[7] = {
+    {0, 0, 1, 0, 1, 2},  // Lv 1: 0.5/16 (OFF <-> 1/16, 1/2)
+    {1, 0, 1, 0, 0, 1},  // Lv 2: 1.0/16 (HW 0)
+    {1, 1, 1, 1, 0, 1},  // Lv 3: 2.0/16 (HW 1)
+    {1, 2, 1, 2, 0, 1},  // Lv 4: 4.0/16 (HW 2)
+    {1, 2, 1, 3, 1, 2},  // Lv 5: 7.0/16 (4/16 <-> 10/16, 1/2)
+    {1, 3, 1, 3, 0, 1},  // Lv 6: 10.0/16 (HW 3)
+    {1, 7, 1, 7, 0, 1},  // Lv 7: 14.0/16 (HW 7)
+};
+
+// PT6315 7位帧扫描周期约 3.6~4.4ms (225~280Hz)，4300us 半周期对应 ~116Hz 交替，
+// 在 R_osc=82K~100K 全容差区间内均远离低频拍频并高于人眼 CFF。
+static const u32 DITHER_TICK_US = 4300;
+static u8 g_dither_acc = 0;
+static u8 g_cur_hw_on = 1;
+static u8 g_cur_hw_val = 7;
+static u32 g_last_dither_us = 0;
+
+static inline const VfdBrightnessSpec& get_brightness_spec() {
+    u8 idx = (lightLevel >= 1 && lightLevel <= 7) ? (lightLevel - 1) : 6;
+    return BRIGHTNESS_CURVE[idx];
+}
+
+static void sync_hw_light_from_level() {
+    const VfdBrightnessSpec& sp = get_brightness_spec();
+    g_dither_acc = 0;
+    g_last_dither_us = micros();
+    if (!lightOff) {
+        g_cur_hw_on = 0;
+        g_cur_hw_val = sp.hw_lo;
+    } else if (sp.num == 0) {
+        g_cur_hw_on = sp.on_lo;
+        g_cur_hw_val = sp.hw_lo;
+    } else {
+        g_cur_hw_on = sp.on_hi;
+        g_cur_hw_val = sp.hw_hi;
+    }
+    ptSetDisplayLight(g_cur_hw_on, g_cur_hw_val);
+}
+
+static void apply_current_hw_light() {
+    if (!lightOff) {
+        ptSetDisplayLight(0, g_cur_hw_val);
+    } else {
+        ptSetDisplayLight(g_cur_hw_on, g_cur_hw_val);
+    }
+}
+
+void vfd_gui_brightness_tick() {
+    if (!lightOff) {
+        return;
+    }
+    const VfdBrightnessSpec& sp = get_brightness_spec();
+    if (sp.num == 0) {
+        return;
+    }
+    u32 now_us = micros();
+    u32 elapsed = (u32)(now_us - g_last_dither_us);
+    if (elapsed < DITHER_TICK_US) {
+        return;
+    }
+    if (elapsed >= DITHER_TICK_US * 2) {
+        g_last_dither_us = now_us;
+    } else {
+        g_last_dither_us += DITHER_TICK_US;
+    }
+
+    g_dither_acc += sp.num;
+    u8 next_on, next_val;
+    if (g_dither_acc >= sp.den) {
+        g_dither_acc -= sp.den;
+        next_on = sp.on_hi;
+        next_val = sp.hw_hi;
+    } else {
+        next_on = sp.on_lo;
+        next_val = sp.hw_lo;
+    }
+    if (next_on != g_cur_hw_on || next_val != g_cur_hw_val) {
+        g_cur_hw_on = next_on;
+        g_cur_hw_val = next_val;
+        ptSetDisplayLight(g_cur_hw_on, g_cur_hw_val);
+    }
+}
+
+static volatile u8 long_cancel_flag = 0;
+
+static void delay_with_dither(u32 ms) {
+    u32 start = millis();
+    while ((u32)(millis() - start) < ms) {
+        if (long_cancel_flag) {
+            return;
+        }
+        vfd_gui_brightness_tick();
+        delayMicroseconds(400);
+        yield();
+    }
+}
 
 u8 mh1, mh2;  // 冒号1、2
 
 // 记录当前设置单独ICON的值
 u32 current_icon_flag = 0;
 u32 save_icon = 0;
-static volatile u8 long_cancel_flag = 0;
 
 void vfd_gui_init() {
     // 初始化GPIO
@@ -45,6 +166,7 @@ void vfd_gui_init() {
     setModeWirteDisplayMode(0);  // command2
     setDisplayMode(3);           // command1
     vfd_gui_clear();
+    sync_hw_light_from_level();
 }
 
 void vfd_gui_stop() {
@@ -60,7 +182,7 @@ void vfd_gui_clear() {
     memset(clearBuf, 0x00, sizeof(clearBuf));
     setModeWirteDisplayMode(0);               // command2
     sendDigAndData(0, clearBuf, 21);          // command3
-    ptSetDisplayLight(lightOff, lightLevel);  // command4
+    apply_current_hw_light();                 // command4
 }
 
 void vfd_gui_set_one_text(size_t index, char oneChar) {
@@ -78,7 +200,7 @@ void vfd_gui_set_one_text(size_t index, char oneChar) {
 #else
     sendDigAndData(index * 3, arr, 3);        // command3
 #endif
-    ptSetDisplayLight(lightOff, lightLevel);  // command4
+    apply_current_hw_light();                 // command4
 }
 
 void vfd_gui_set_icon(u32 buf, u8 is_save_state) {
@@ -96,7 +218,7 @@ void vfd_gui_set_icon(u32 buf, u8 is_save_state) {
 #else
     sendDigAndData(0, arr, 3);                // command3
 #endif
-    ptSetDisplayLight(lightOff, lightLevel);  // command4
+    apply_current_hw_light();                 // command4
     if (is_save_state) {
         save_icon = buf;
     }
@@ -140,27 +262,32 @@ u8 vfd_gui_set_text(const char* string) {
 #else
     sendDigAndData(3, data, 18);              // command3
 #endif
-    ptSetDisplayLight(lightOff, lightLevel);  // command4
+    apply_current_hw_light();                 // command4
     return 1;
 }
 
 void vfd_gui_set_bck(u8 onOff) {
-    lightOff = onOff;
-    ptSetDisplayLight(lightOff, lightLevel);
+    lightOff = onOff ? 1 : 0;
+    sync_hw_light_from_level();
 }
 
 /**
- * 设置亮度等级 0~7
+ * 设置感知均匀亮度等级 1~7（0 自动夹紧至 1）
  */
 void vfd_gui_set_blk_level(size_t level) {
-    lightLevel = level & 0x07;
-    ptSetDisplayLight(lightOff, lightLevel);
+    if (level < 1) {
+        level = 1;
+    } else if (level > 7) {
+        level = 7;
+    }
+    lightLevel = (u8)level;
+    sync_hw_light_from_level();
 }
 
 static void vfd_set_maohao(u8 address, u8 buf) {
     setModeWirteDisplayMode(1);               // command2
     sendDigAndData(address, &buf, 1);         // command3
-    ptSetDisplayLight(lightOff, lightLevel);  // command4
+    apply_current_hw_light();                 // command4
 }
 
 void vfd_gui_set_maohao1(u8 open) {
@@ -264,7 +391,7 @@ void vfd_gui_set_long_text(const char* string,
             return;
         }
         if (vfd_gui_set_text(buf)) {
-            delay(delay_ms);
+            delay_with_dither(delay_ms);
         }
         buf += VFD_DIG_LEN + 1;
     }
